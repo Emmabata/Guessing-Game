@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mini Guessing Game</title>
+    <style>
+    :root { --bg:#0f172a; --panel:#111827; --muted:#94a3b8; --accent:#22c55e; --accent2:#38bdf8; --danger:#ef4444; --text:#e5e7eb; }
+    *{ box-sizing:border-box; }
+    body{ margin:0; font-family:system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Arial; background:var(--bg); color:var(--text); }
+    .container{ max-width:980px; margin:0 auto; padding:20px; }
+    .row{ display:flex; gap:16px; }
+    .col{ flex:1; }
+    .panel{ background:var(--panel); border-radius:14px; padding:16px; box-shadow:0 10px 24px rgba(0,0,0,.25); }
+    .title{ font-weight:700; font-size:20px; margin:0 0 10px; }
+    input, button, select{ background:#0b1220; color:var(--text); border:1px solid #1f2937; padding:10px 12px; border-radius:10px; }
+    button{ cursor:pointer; font-weight:600; }
+    button.primary{ background:var(--accent); border-color:#065f46; color:#022c22; }
+    button.secondary{ background:var(--accent2); border-color:#0ea5e9; color:#012a3a; }
+    button.danger{ background:var(--danger); border-color:#7f1d1d; }
+    button:disabled{ opacity:.6; cursor:not-allowed; }
+    .stack{ display:flex; flex-direction:column; gap:10px; }
+    .flex{ display:flex; gap:10px; }
+    .grow{ flex:1; }
+    .muted{ color:var(--muted); }
+    .badge{ display:inline-block; padding:4px 8px; border-radius:999px; font-size:12px; background:#0b1220; border:1px solid #1f2937; }
+    .list{ display:flex; flex-direction:column; gap:8px; max-height:280px; overflow:auto; }
+    .msg{ padding:10px; background:#0b1220; border:1px solid #1f2937; border-radius:10px; font-size:14px; }
+    .msg .small{ font-size:12px; color:var(--muted); }
+    .players li{ display:flex; justify-content:space-between; border-bottom:1px dashed #243244; padding:6px 0; }
+    .timer{ font-variant-numeric:tabular-nums; font-weight:700; }
+    .grid{ display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+    @media (max-width: 900px){ .row{ flex-direction:column; } .grid{ grid-template-columns:1fr; } }
+  </style>
+</head>
+    <body>
+        
+            <div class="container">
+    <h1 class="title">🎯 Mini Guessing Game</h1>
+
+    <div class="grid">
+        <!-- Left: Chat / Game Area -->
+        <div class="panel stack">
+        <div class="flex" id="auth">
+            <input id="nickname" class="grow" placeholder="Your nickname"/>
+            <button id="btnCreate" class="primary">Create Session</button>
+            <input id="joinCode" placeholder="ROOM" style="width:90px;text-transform:uppercase"/>
+            <button id="btnJoin" class="secondary">Join</button>
+        </div>
+
+        <div class="flex" id="roomHeader" style="display:none">
+            <div>Room: <span id="roomCode" class="badge"></span></div>
+            <div class="muted">State: <span id="roomState">—</span></div>
+            <div class="muted">Master: <span id="roomMaster">—</span></div>
+            <div class="muted">Players: <span id="roomCount">0</span></div>
+        </div>
+
+        <div id="messages" class="list" aria-live="polite"></div>
+
+        <!-- MASTER Controls -->
+        <div id="masterControls" class="stack" style="display:none">
+            <div class="flex">
+            <input id="qInput" class="grow" placeholder="Enter question (e.g., Name a country in West Africa)"/>
+            </div>
+            <div class="flex">
+            <input id="aInput" class="grow" placeholder="Enter answer (e.g., Nigeria)"/>
+            <input id="duration" type="number" min="10" value="60" style="width:110px"/> <span class="muted">sec</span>
+            <input id="rounds" type="number" min="1" value="10" style="width:110px" /> 
+            <span class="muted">rounds</span>
+            </div>
+            <div class="flex">
+            <button id="btnSetQA" class="secondary">Set Question & Answer</button>
+            <button id="btnStart" class="primary">Start Game</button>
+            </div>
+        </div>
+
+        <!-- PLAYER Controls -->
+        <div id="playerControls" class="flex" style="display:none">
+            <input id="guessInput" class="grow" placeholder="Type your guess…"/>
+            <button id="btnGuess" class="primary">Guess</button>
+        </div>
+
+        <!-- GAME Info -->
+        <div id="gameInfo" class="stack" style="display:none">
+            <div>Question: <strong id="liveQuestion">—</strong></div>
+            <div>Time left: <span class="timer" id="timeLeft">00</span>s</div>
+            <div class="muted">Each player has 3 attempts</div>
+        </div>
+        </div>
+
+        <!-- Right: Players / Scores -->
+        <div class="panel stack">
+        <div class="flex" style="justify-content:space-between;align-items:center;">
+            <div class="title" style="margin:0">Players & Scores</div>
+            <span id="joinStatus" class="badge">Waiting</span>
+        </div>
+        <ul id="players" class="players list" style="list-style:none;margin:0;padding:0;"></ul>
+        </div>
+        </div>
+        </div>
+
+        <!-- JavaScript -->
+    <script src="/socket.io/socket.io.js"></script>
+
+    
+        <script>
+            const socket = io();
+
+            // State
+            let ROOM = null;
+            let MY_ID = null;
+            let IS_MASTER = false;
+            let EXPIRES_AT = null; // ms timestamp
+            let TIMER_ID = null;
+
+            // Elements
+            const nicknameEl = document.getElementById('nickname');
+            const joinCodeEl = document.getElementById('joinCode');
+            const btnCreate = document.getElementById('btnCreate');
+            const btnJoin = document.getElementById('btnJoin');
+            const roomHeader = document.getElementById('roomHeader');
+            const roomCodeEl = document.getElementById('roomCode');
+            const roomStateEl = document.getElementById('roomState');
+            const roomMasterEl = document.getElementById('roomMaster');
+            const roomCountEl = document.getElementById('roomCount');
+            const messages = document.getElementById('messages');
+            const playersEl = document.getElementById('players');
+            const joinStatusEl = document.getElementById('joinStatus');
+
+            const masterControls = document.getElementById('masterControls');
+            const qInput = document.getElementById('qInput');
+            const aInput = document.getElementById('aInput');
+            const btnSetQA = document.getElementById('btnSetQA');
+            const btnStart = document.getElementById('btnStart');
+            const durationEl = document.getElementById('duration');
+
+            const playerControls = document.getElementById('playerControls');
+            const guessInput = document.getElementById('guessInput');
+            const btnGuess = document.getElementById('btnGuess');
+
+            const gameInfo = document.getElementById('gameInfo');
+            const liveQuestion = document.getElementById('liveQuestion');
+            const timeLeft = document.getElementById('timeLeft');
+
+            function pushMsg(text) {
+            const div = document.createElement('div');
+            div.className = 'msg';
+            div.innerHTML = text;
+            messages.appendChild(div);
+            messages.scrollTop = messages.scrollHeight;
+            }
+
+            function msToSeconds(ms) {
+            return Math.max(0, Math.ceil(ms / 1000));
+            }
+
+            function startCountdown() {
+            stopCountdown();
+            if (!EXPIRES_AT) return;
+            TIMER_ID = setInterval(() => {
+                const left = EXPIRES_AT - Date.now();
+                timeLeft.textContent = msToSeconds(left);
+                if (left <= 0) stopCountdown();
+            }, 200);
+            }
+            function stopCountdown() {
+            if (TIMER_ID) clearInterval(TIMER_ID);
+            TIMER_ID = null;
+            }
+
+            // Create session
+            btnCreate.addEventListener('click', () => {
+            const nickname = nicknameEl.value.trim() || 'Game Master';
+            socket.emit('session:create', { nickname }, (res) => {
+                if (!res?.ok) return alert(res?.error || 'Failed');
+                IS_MASTER = true;
+                ROOM = res.code;
+                roomCodeEl.textContent = ROOM;
+                document.getElementById('auth').style.display = 'none';
+                roomHeader.style.display = 'flex';
+                masterControls.style.display = 'flex';
+                joinStatusEl.textContent = 'Waiting';
+                pushMsg(`<span class="small">Session created. Share room code <strong>${ROOM}</strong>.</span>`);
+            });
+            });
+
+            // Join session
+            btnJoin.addEventListener('click', () => {
+            const code = joinCodeEl.value.trim().toUpperCase();
+            const nickname = nicknameEl.value.trim() || 'Player';
+            if (!code) return alert('Enter room code');
+            socket.emit('session:join', { code, nickname }, (res) => {
+                if (!res?.ok) return alert(res?.error || 'Failed to join');
+                IS_MASTER = false;
+                ROOM = res.code;
+                roomCodeEl.textContent = ROOM;
+                document.getElementById('auth').style.display = 'none';
+                roomHeader.style.display = 'flex';
+                joinStatusEl.textContent = 'Waiting';
+                pushMsg(`<span class="small">Joined room <strong>${ROOM}</strong>. Master is <strong>${res.masterName}</strong>.</span>`);
+            });
+            });
+
+            // Master: Set question & answer
+            btnSetQA.addEventListener('click', () => {
+            if (!IS_MASTER || !ROOM) return;
+            const question = qInput.value.trim();
+            const answer = aInput.value.trim();
+            if (!question || !answer) return alert('Provide question and answer');
+            socket.emit('master:setQuestion', { code: ROOM, question, answer }, (res) => {
+                if (!res?.ok) return alert(res?.error || 'Could not set Q&A');
+                pushMsg(`<span class="small">Question & answer saved. You can start the game when ready.</span>`);
+            });
+            });
+
+            // Master: Start game
+            btnStart.addEventListener('click', () => {
+            if (!IS_MASTER || !ROOM) return;
+            const durationSec = parseInt(durationEl.value, 10) || 60;
+            const numRounds = parseInt(document.getElementById('rounds').value, 10) || 10;
+            socket.emit('master:startGame', { code: ROOM, durationSec, numRounds }, (res) => {
+                if (!res?.ok) return alert(res?.error || 'Could not start');
+            });
+            });
+
+            // Player: submit a guess
+            btnGuess.addEventListener('click', () => {
+            if (!ROOM) return;
+            const guess = guessInput.value.trim();
+            if (!guess) return;
+            socket.emit('player:guess', { code: ROOM, guess }, (res) => {
+                if (!res?.ok) return alert(res?.error || 'Guess failed');
+                if (res.correct) {
+                pushMsg(`<strong>✅ Correct!</strong> You guessed the answer.`);
+                } else {
+                pushMsg(`<span class="small">❌ Wrong guess. Attempts left: ${res.attemptsLeft}</span>`);
+                }
+                guessInput.value = '';
+            });
+            });
+
+            socket.on('connect', () => {
+                MY_ID = socket.id;
+            });
+
+            // Socket listeners
+            socket.on('system:message', (text) => pushMsg(`<span class="small">${text}</span>`));
+
+            socket.on('session:update', (data) => {
+            roomStateEl.textContent = data.state;
+            roomMasterEl.textContent = data.masterName || '—';
+            roomCountEl.textContent = data.players?.length || 0;
+            joinStatusEl.textContent = data.canJoin ? 'Waiting' : 'Locked (in progress)';
+
+            // Recompute master flag based on server truth
+            IS_MASTER = (data.masterId === MY_ID); 
+
+            // Render players list
+            playersEl.innerHTML = '';
+            (data.players || []).forEach((p) => {
+                const li = document.createElement('li');
+                li.innerHTML = `<span>${p.name} ${p.isMaster ? '👑' : ''}</span><span>${p.score} pts</span>`;
+                playersEl.appendChild(li);
+            });
+
+            if (data.state === 'running') {
+                masterControls.style.display = 'none';
+                playerControls.style.display = IS_MASTER ? 'none' : 'flex';
+                gameInfo.style.display = 'block';
+            } else if (data.state === 'waiting') {
+                gameInfo.style.display = 'none';
+                playerControls.style.display = 'none';
+                masterControls.style.display = IS_MASTER ? 'flex' : 'none';
+            }
+
+            EXPIRES_AT = data.expiresAt || null;
+            if (EXPIRES_AT) startCountdown(); else { timeLeft.textContent = '—'; stopCountdown(); }
+            });
+
+
+            //START GAME
+            socket.on('game:started', ({ question, durationSec, expiresAt, masterId, masterName, roundsRemaining }) => {
+            liveQuestion.textContent = question;
+            EXPIRES_AT = expiresAt;
+            startCountdown();
+            IS_MASTER = (masterId === MY_ID);
+            pushMsg(`<strong>🟢 Game started!</strong> You have ${durationSec}s. Each player gets 3 attempts.`);
+            });
+
+
+            //GAME END
+            socket.on('game:ended', ({ reason, winnerName, answer, scoreboard, masterId, masterName, roundsRemaining }) => {
+            stopCountdown();
+            if (reason === 'win') {
+                pushMsg(`<strong>🏆 ${winnerName}</strong> guessed correctly! Answer: <strong>${answer}</strong>`);
+            } else {
+                pushMsg(`<strong>⏰ Time up!</strong> Nobody won. Answer: <strong>${answer}</strong>`);
+            }
+
+            // Refresh scoreboard panel
+            playersEl.innerHTML = '';
+            (scoreboard || []).forEach((p) => {
+                const li = document.createElement('li');
+                li.innerHTML = `<span>${p.name} ${p.isMaster ? '👑' : ''}</span><span>${p.score} pts</span>`;
+                playersEl.appendChild(li);
+            });
+
+            IS_MASTER = (masterId === MY_ID);
+            const stillHasRounds = (typeof roundsRemaining === 'number' && roundsRemaining > 0);
+            masterControls.style.display = (IS_MASTER && stillHasRounds) ? 'flex' : 'none';
+
+            playerControls.style.display = 'none';
+            gameInfo.style.display = 'none';
+
+            if (IS_MASTER && stillHasRounds) {
+                pushMsg(`<span class="small">You are still the game master. Rounds left: ${roundsRemaining}. Set the next question.</span>`);
+            } else if (!stillHasRounds) {
+                pushMsg(`<span class="small">Master rotated to ${masterName}. Waiting for next question…</span>`);
+            }
+            });
+        </script>
+    </body>
+</html>
